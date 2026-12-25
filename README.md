@@ -1,3 +1,9 @@
+![make.fun](https://make.fun/badge/best-open-world-game-20261224-0000.svg)
+![rank](https://make.fun/badge/best-open-world-game-20261224-0000/tuyulei1688-cpu/stardust-vale/rank.svg)
+![reward](https://make.fun/badge/best-open-world-game-20261224-0000/tuyulei1688-cpu/stardust-vale/reward.svg)
+
+Entry for [make.fun bounty](https://make.fun/bounty/best-open-world-game-20261224-0000)
+
 # Stardust Vale — make.fun 参赛作品说明（待东哥确认，未提交）
 
 ## 任务要求
