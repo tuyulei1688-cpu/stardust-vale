@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stardust Vale — an open-world errand</title>
+<style>
+html,body{margin:0;height:100%;background:#101827;font-family:system-ui,Segoe UI,Arial,sans-serif;color:#fff}
+#wrap{max-width:1060px;margin:0 auto;padding:14px}
+h1{margin:2px 0 8px;font-size:24px;letter-spacing:.5px}h1 span{color:#ffd166}
+canvas{width:100%;height:auto;display:block;border-radius:14px;box-shadow:0 18px 50px #0009;background:#7ec850}
+#bar{display:flex;gap:14px;flex-wrap:wrap;margin-top:9px;font-size:14px;color:#dbe7ff}
+kbd{background:#26324a;border:1px solid #46597a;border-bottom-width:3px;border-radius:5px;padding:1px 6px;color:#fff}
+button{background:#ffd166;border:0;border-radius:8px;padding:6px 14px;font-weight:700;cursor:pointer}
+</style></head><body><div id="wrap">
+<h1>✦ Stardust <span>Vale</span> <small style="font-size:13px;color:#aebfdc">— cross the valley, on foot or by buggy</small></h1>
+<canvas id="c" width="1024" height="640"></canvas>
+<div id="bar"><span><kbd>W A S D</kbd>/<kbd>←↑↓→</kbd> move</span><span><kbd>Shift</kbd> run</span>
+<span><kbd>E</kbd> talk / enter &amp; leave buggy</span><span><kbd>M</kbd> big map</span><span><kbd>P</kbd> pause</span>
+<span>Follow the gold route to your task.</span><button id="snd">🔊 Sound on</button><button id="rst">↺ Restart</button></div>
+</div>
+<script>
+"use strict";
+const cv=document.getElementById('c'),x=cv.getContext('2d'),W=1024,H=640;
+const WORLD={w:3400,h:2300};
+// deterministic RNG so every visit builds the same valley
+let seed=20261224;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};
+const rr=(a,b)=>a+rnd()*(b-a),pick=a=>a[Math.floor(rnd()*a.length)];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+
+const landmarks=[
+ {name:"Ember Market",x:620,y:560,icon:"🏪",c:"#e07a5f"},
+ {name:"Old Windmill",x:1500,y:420,icon:"🌾",c:"#f2cc8f"},
+ {name:"Mirror Lake",x:2350,y:900,icon:"💧",c:"#4ea8de"},
+ {name:"Pinewatch Tower",x:900,y:1500,icon:"🗼",c:"#81b29a"},
+ {name:"Lighthouse Point",x:3050,y:1850,icon:"🗼",c:"#ffd166"},
+ {name:"Crystal Hollow",x:2600,y:380,icon:"💎",c:"#c77dff"},
+ {name:"South Orchard",x:1700,y:1900,icon:"🍎",c:"#ef476f"}];
+const houses=[];for(let i=0;i<26;i++){const hx=rr(180,3200),hy=rr(180,2100);
+ if(landmarks.some(l=>Math.hypot(l.x-hx,l.y-hy)<260))continue;
+ houses.push({x:hx,y:hy,w:rr(90,150),h:rr(70,110),c:pick(["#f4e1c1","#e8c39e","#d9e6f2","#f2d7d5","#e6f0d8"]),roof:pick(["#b5654d","#7a5c48","#546a7b","#8a4b3a"])})}
+const trees=[];for(let i=0;i<420;i++)trees.push({x:rr(40,3360),y:rr(40,2260),s:rr(.7,1.5),c:pick(["#2d6a4f","#40916c","#1b4332","#74a12e"])});
+const flowers=[];for(let i=0;i<500;i++)flowers.push({x:rr(20,3380),y:rr(20,2280),c:pick(["#ffd166","#ef476f","#fff","#c77dff"])});
+const crystals=[];for(let i=0;i<9;i++)crystals.push({x:2350+rr(-260,420),y:380+rr(-180,260),got:false});
+const npcs=[{name:"Elder Mira",x:660,y:620,c:"#9d4edd",line:"The lighthouse lens went dark. Bring me 5 stardust crystals from Crystal Hollow, then light it!"},
+ {name:"Bram the baker",x:540,y:500,c:"#e07a5f",line:"Fresh buns at Ember Market! The buggy by the stall is yours — press E."},
+ {name:"Nia the fisher",x:2280,y:820,c:"#4ea8de",line:"Mirror Lake is calmest at dawn. Mind the deep water, traveller."},
+ {name:"Old Tobin",x:1520,y:480,c:"#81b29a",line:"Windmill's older than me, and that's saying something."}];
+npcs.forEach(n=>{n.hx=n.x;n.hy=n.y;n.t=rnd()*9});
+
+let player,car,quest,msg,msgT,paused,bigMap,t0,dayT,sound=true,keys={},won;
+function reset(){player={x:620,y:680,r:16,speed:235,dir:1,walk:0,inCar:false,stam:100};
+ car={x:760,y:660,angle:0,speed:0};quest=0;msg="";msgT=0;paused=false;bigMap=false;won=false;
+ crystals.forEach(c=>c.got=false);t0=performance.now();dayT=.32}
+reset();
+// screenshot scenes: ?shot=1..4 poses real game states for the dossier
+const shot=new URLSearchParams(location.search).get('shot');
+if(shot==='2'){quest=1;player.x=2050;player.y=520;dayT=.45}
+if(shot==='3'){quest=2;player.inCar=true;car.x=2500;car.y=1500;car.angle=.6;player.x=car.x;player.y=car.y;dayT=.62}
+if(shot==='4'){quest=3;player.x=2980;player.y=1780;dayT=.82;bigMap=false}
+if(shot==='1'){dayT=.32}
+
+const AC=window.AudioContext?new AudioContext():null;
+function beep(f,d=.12,type='sine',g=.05){if(!sound||!AC)return;const o=AC.createOscillator(),v=AC.createGain();
+ o.type=type;o.frequency.value=f;v.gain.setValueAtTime(g,AC.currentTime);v.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);
+ o.connect(v).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}
+document.getElementById('snd').onclick=e=>{sound=!sound;e.target.textContent=sound?'🔊 Sound on':'🔇 Sound off';if(AC)AC.resume()};
+document.getElementById('rst').onclick=reset;
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;
+ if(['arrowup','arrowdown',' '].includes(e.key.toLowerCase()))e.preventDefault();
+ if(e.key.toLowerCase()==='p')paused=!paused;
+ if(e.key.toLowerCase()==='m')bigMap=!bigMap;
+ if(e.key.toLowerCase()==='e')interact()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+
+const got=()=>crystals.filter(c=>c.got).length;
+function objective(){return[
+ {t:"Talk to Elder Mira at Ember Market",p:npcs[0]},
+ {t:`Collect stardust crystals in Crystal Hollow (${got()}/5)`,p:crystals.find(c=>!c.got)||landmarks[5]},
+ {t:"Drive the buggy to Lighthouse Point and press E",p:landmarks[4]},
+ {t:"Return to Elder Mira with the good news",p:npcs[0]},
+ {t:"✦ The vale is lit again — free roam! Explore every landmark.",p:null}][quest]}
+function say(s){msg=s;msgT=6}
+function interact(){
+ const nearCar=dist(player,car)<70;
+ if(player.inCar){player.inCar=false;player.x=car.x+44;player.y=car.y+10;say("You hop out of the buggy.");beep(330);return}
+ for(const n of npcs)if(dist(player,n)<72){say(`${n.name}: “${n.line}”`);beep(660,.09);
+   if(n===npcs[0]&&quest===0){quest=1;say("Elder Mira: “5 crystals from Crystal Hollow, north-east. Take Bram's buggy — it's faster!”")}
+   if(n===npcs[0]&&quest===3){quest=4;won=true;say("Elder Mira: “The light burns again. Stardust Vale thanks you, keeper!” 🏆");[523,659,784,1046].forEach((f,i)=>setTimeout(()=>beep(f,.25,'triangle',.07),i*140))}
+   return}
+ if(quest===2&&dist(player,landmarks[4])<130){quest=3;say("You slot the crystals in — the lighthouse blazes back to life! ✨");[784,988,1175].forEach((f,i)=>setTimeout(()=>beep(f,.3,'triangle',.07),i*150));return}
+ if(nearCar){player.inCar=true;say("Buggy started. W/S drive, A/D steer, E to get out.");beep(196,.2,'sawtooth',.04);return}
+ say("Nothing to do here — follow the gold route.")}
+function collide(px,py,r){ // houses + lake block walking; buggy can ford the shore but not houses
+ for(const h of houses)if(px>h.x-r&&px<h.x+h.w+r&&py>h.y-r&&py<h.y+h.h+r)return true;
+ if(!player.inCar&&Math.hypot(px-2350,py-900)<330)return true;
+ return px<30||py<30||px>WORLD.w-30||py>WORLD.h-30}
+
+let last=performance.now();
+function step(now){requestAnimationFrame(step);let dt=Math.min(.033,(now-last)/1000);last=now;
+ if(paused){draw();return}
+ dayT=(dayT+dt/240)%1; if(msgT>0)msgT-=dt;
+ const L=keys.a||keys.arrowleft,R=keys.d||keys.arrowright,U=keys.w||keys.arrowup,D=keys.s||keys.arrowdown;
+ if(player.inCar){
+   if(U)car.speed+=520*dt; if(D)car.speed-=380*dt;
+   car.speed*=Math.pow(.35,dt); car.speed=clamp(car.speed,-220,560);
+   if(L)car.angle-=2.1*dt*Math.sign(car.speed||1); if(R)car.angle+=2.1*dt*Math.sign(car.speed||1);
+   const nx=car.x+Math.cos(car.angle)*car.speed*dt,ny=car.y+Math.sin(car.angle)*car.speed*dt;
+   if(!collide(nx,ny,26)){car.x=nx;car.y=ny}else car.speed*=-.25;
+   player.x=car.x;player.y=car.y;player.dir=Math.cos(car.angle)>=0?1:-1;
+ }else{
+   let vx=(R?1:0)-(L?1:0),vy=(D?1:0)-(U?1:0);
+   const run=(keys.shift&&player.stam>2&&(vx||vy));
+   player.stam=clamp(player.stam+(run?-26:16)*dt,0,100);
+   const sp=player.speed*(run?1.65:1),m=Math.hypot(vx,vy)||1;
+   if(vx||vy){player.walk+=dt*(run?13:9);if(vx)player.dir=Math.sign(vx);
+     const nx=player.x+vx/m*sp*dt,ny=player.y+vy/m*sp*dt;
+     if(!collide(nx,player.y,player.r))player.x=nx;
+     if(!collide(player.x,ny,player.r))player.y=ny;}
+ }
+ if(quest===1)for(const c of crystals)if(!c.got&&dist(player,c)<42){c.got=true;beep(880+got()*90,.18,'triangle',.06);
+   say(`Stardust crystal ${got()}/5 ✦`);if(got()>=5){quest=2;say("That's 5! Now drive to Lighthouse Point, far south-east.")}}
+ npcs.forEach(n=>{n.t+=dt;n.x=n.hx+Math.sin(n.t*.5)*46;n.y=n.hy+Math.cos(n.t*.37)*30});
+ draw()}
+
+function draw(){const camX=clamp(player.x-W/2,0,WORLD.w-W),camY=clamp(player.y-H/2,0,WORLD.h-H);
+ const X=v=>v-camX,Y=v=>v-camY;
+ // meadow with mown stripes
+ x.fillStyle="#79c25f";x.fillRect(0,0,W,H);
+ x.fillStyle="#71b757";for(let i=0;i<14;i++)if(((i*260-camX)%520+520)%520<260)x.fillRect(((i*260-camX)% (W+520)+W+520)%(W+520)-260,0,260,H);
+ flowers.forEach(f=>{if(f.x>camX-10&&f.x<camX+W+10&&f.y>camY-10&&f.y<camY+H+10){x.fillStyle=f.c;x.beginPath();x.arc(X(f.x),Y(f.y),3,0,7);x.fill()}});
+ // roads joining the landmarks
+ x.strokeStyle="#d9b382";x.lineCap="round";
+ const road=(a,b,w)=>{x.lineWidth=w;x.beginPath();x.moveTo(X(a.x),Y(a.y));x.quadraticCurveTo(X((a.x+b.x)/2+120),Y((a.y+b.y)/2-90),X(b.x),Y(b.y));x.stroke()};
+ road(landmarks[0],landmarks[1],54);road(landmarks[1],landmarks[5],44);road(landmarks[1],landmarks[2],44);
+ road(landmarks[0],landmarks[3],48);road(landmarks[3],landmarks[6],44);road(landmarks[6],landmarks[4],48);road(landmarks[2],landmarks[4],40);
+ x.strokeStyle="#fff8";x.lineWidth=4;x.setLineDash([26,30]);
+ road(landmarks[0],landmarks[1],4);road(landmarks[6],landmarks[4],4);x.setLineDash([]);
+ // Mirror Lake
+ const lg=x.createRadialGradient(X(2280),Y(830),60,X(2350),Y(900),360);
+ lg.addColorStop(0,"#8fd0f2");lg.addColorStop(1,"#2f7fc4");x.fillStyle=lg;
+ x.beginPath();x.ellipse(X(2350),Y(900),360,255,0,0,7);x.fill();
+ x.strokeStyle="#e8d9a8";x.lineWidth=14;x.stroke();
+ x.fillStyle="#ffffffaa";for(let i=0;i<7;i++){x.beginPath();x.ellipse(X(2150+i*62),Y(830+Math.sin(i*2.1)*70),34,6,0,0,7);x.fill()}
+ // orchard rows
+ x.fillStyle="#5da24a";for(let i=0;i<5;i++)for(let j=0;j<4;j++){x.beginPath();x.arc(X(1520+i*92),Y(1780+j*82),30,0,7);x.fill();
+   x.fillStyle="#ef476f";x.beginPath();x.arc(X(1510+i*92),Y(1772+j*82),6,0,7);x.fill();x.fillStyle="#5da24a"}
+ // houses
+ for(const h of houses){if(h.x<camX-200||h.x>camX+W+200||h.y<camY-200||h.y>camY+H+200)continue;
+   x.fillStyle="#0003";x.fillRect(X(h.x)+8,Y(h.y)+h.h-4,h.w,14);
+   x.fillStyle=h.c;x.fillRect(X(h.x),Y(h.y),h.w,h.h);
+   x.fillStyle=h.roof;x.beginPath();x.moveTo(X(h.x)-10,Y(h.y)+6);x.lineTo(X(h.x)+h.w/2,Y(h.y)-42);x.lineTo(X(h.x)+h.w+10,Y(h.y)+6);x.closePath();x.fill();
+   x.fillStyle="#5b4636";x.fillRect(X(h.x)+h.w/2-13,Y(h.y)+h.h-42,26,42);
+   x.fillStyle="#ffe9a8";x.fillRect(X(h.x)+16,Y(h.y)+22,24,24);x.fillRect(X(h.x)+h.w-40,Y(h.y)+22,24,24)}
+ // windmill + lighthouse + tower
+ const lm=landmarks[1];x.save();x.translate(X(lm.x),Y(lm.y));
+ x.fillStyle="#e9e2d0";x.beginPath();x.moveTo(-34,90);x.lineTo(-16,-70);x.lineTo(16,-70);x.lineTo(34,90);x.fill();
+ x.fillStyle="#b5654d";x.beginPath();x.moveTo(-24,-70);x.lineTo(0,-112);x.lineTo(24,-70);x.fill();
+ x.rotate(performance.now()/1400);x.strokeStyle="#fff";x.lineWidth=9;
+ for(let i=0;i<4;i++){x.rotate(Math.PI/2);x.beginPath();x.moveTo(0,0);x.lineTo(0,-96);x.stroke()}x.restore();
+ const lh=landmarks[4];x.save();x.translate(X(lh.x),Y(lh.y));
+ if(quest>=3){const bg=x.createRadialGradient(0,-150,10,0,-150,340);bg.addColorStop(0,"#fff6c9cc");bg.addColorStop(1,"#fff6c900");
+   x.fillStyle=bg;x.beginPath();x.arc(0,-150,340,0,7);x.fill()}
+ for(let i=0;i<5;i++){x.fillStyle=i%2?"#e63946":"#fff";x.fillRect(-26+i*2,-150+i*34,52-i*4,34)}
+ x.fillStyle="#26324a";x.fillRect(-20,-182,40,34);x.fillStyle=quest>=3?"#ffd166":"#778";x.beginPath();x.arc(0,-165,13,0,7);x.fill();x.restore();
+ // crystals
+ crystals.forEach((c,i)=>{if(c.got)return;const bob=Math.sin(performance.now()/350+i)*6;
+   x.save();x.translate(X(c.x),Y(c.y)+bob);x.rotate(.4);
+   x.fillStyle="#c77dff";x.beginPath();x.moveTo(0,-26);x.lineTo(15,0);x.lineTo(0,30);x.lineTo(-15,0);x.fill();
+   x.fillStyle="#e0aaff";x.beginPath();x.moveTo(0,-26);x.lineTo(15,0);x.lineTo(0,6);x.fill();x.restore();
+   x.fillStyle="#fff";x.font="14px system-ui";x.fillText("✦",X(c.x)+14,Y(c.y)-16+bob)});
+ // trees (sorted-ish: drawn over ground, under actors)
+ trees.forEach(t=>{if(t.x<camX-60||t.x>camX+W+60||t.y<camY-80||t.y>camY+H+60)return;
+   x.fillStyle="#6b4a2f";x.fillRect(X(t.x)-4,Y(t.y),8,18*t.s);
+   x.fillStyle=t.c;x.beginPath();x.arc(X(t.x),Y(t.y)-16*t.s,24*t.s,0,7);x.arc(X(t.x)-16*t.s,Y(t.y)-4*t.s,17*t.s,0,7);x.arc(X(t.x)+16*t.s,Y(t.y)-4*t.s,17*t.s,0,7);x.fill()});
+ // gold route to objective
+ const ob=objective();
+ if(ob.p){x.strokeStyle="#ffd166";x.lineWidth=5;x.setLineDash([4,16]);x.lineCap="round";
+   x.beginPath();x.moveTo(X(player.x),Y(player.y));
+   x.quadraticCurveTo(X((player.x+ob.p.x)/2),Y(Math.min(player.y,ob.p.y)-160),X(ob.p.x),Y(ob.p.y));x.stroke();x.setLineDash([]);
+   const pu=1+Math.sin(performance.now()/220)*.18;
+   x.strokeStyle="#ffd166";x.lineWidth=4;x.beginPath();x.arc(X(ob.p.x),Y(ob.p.y),30*pu,0,7);x.stroke();
+   x.fillStyle="#ffd166";x.font="bold 26px system-ui";x.textAlign="center";x.fillText("▼",X(ob.p.x),Y(ob.p.y)-44*pu);x.textAlign="left"}
+ // buggy
+ x.save();x.translate(X(car.x),Y(car.y));x.rotate(car.angle);
+ x.fillStyle="#0004";x.beginPath();x.ellipse(4,8,46,24,0,0,7);x.fill();
+ x.fillStyle="#e63946";x.beginPath();x.roundRect(-44,-21,88,42,14);x.fill();
+ x.fillStyle="#ffd166";x.beginPath();x.roundRect(-16,-17,38,34,9);x.fill();
+ x.fillStyle="#bfe9ff";x.beginPath();x.roundRect(2,-14,17,28,6);x.fill();
+ x.fillStyle="#222";[[-28,-22],[28,-22],[-28,22],[28,22]].forEach(w=>{x.beginPath();x.arc(w[0],w[1],11,0,7);x.fill();
+   x.fillStyle="#bbb";x.beginPath();x.arc(w[0],w[1],5,0,7);x.fill();x.fillStyle="#222"});
+ x.fillStyle="#fff6c9";x.beginPath();x.arc(45,-12,5,0,7);x.arc(45,12,5,0,7);x.fill();x.restore();
+ if(!player.inCar&&dist(player,car)<90)label(X(car.x),Y(car.y)-52,"E — drive the buggy 🚗");
+ // NPCs + player
+ npcs.forEach(n=>person(X(n.x),Y(n.y),n.c,n.name,Math.sin(n.t*6)*3));
+ if(!player.inCar)person(X(player.x),Y(player.y),"#2a9d8f","You ★",Math.sin(player.walk)*5,player.dir);
+ // landmark labels
+ x.font="bold 15px system-ui";x.textAlign="center";
+ landmarks.forEach(l=>{if(l.x<camX-140||l.x>camX+W+140||l.y<camY-140||l.y>camY+H+140)return;
+   const s=`${l.icon} ${l.name}`,w=x.measureText(s).width+18;
+   x.fillStyle="#101827c9";x.beginPath();x.roundRect(X(l.x)-w/2,Y(l.y)-118,w,26,13);x.fill();
+   x.fillStyle="#fff";x.fillText(s,X(l.x),Y(l.y)-100)});x.textAlign="left";
+ // day / night tint
+ const dark=clamp(Math.sin((dayT-.25)*Math.PI*2)*-.5+.18,0,.42);
+ if(dark>0){x.fillStyle=`rgba(16,24,64,${dark})`;x.fillRect(0,0,W,H)}
+ if(dark>.18){x.fillStyle="#fff";for(let i=0;i<70;i++){const sx=(i*167)%W,sy=(i*89)%240;x.globalAlpha=.5+((i*37)%50)/100;x.fillRect(sx,sy,2,2)}x.globalAlpha=1}
+ hud(camX,camY,ob);
+ if(bigMap)drawBigMap();
+ if(paused)banner("⏸ Paused — press P to keep exploring");
+ if(won&&quest===4)banner("🏆 Quest complete! The lighthouse burns again — free roam the vale.");
+}
+function person(px,py,c,name,bob,dir=1){x.fillStyle="#0004";x.beginPath();x.ellipse(px,py+26,17,6,0,0,7);x.fill();
+ x.strokeStyle="#33415c";x.lineWidth=7;x.lineCap="round";
+ x.beginPath();x.moveTo(px,py+8);x.lineTo(px-9,py+26+bob);x.moveTo(px,py+8);x.lineTo(px+9,py+26-bob);x.stroke();
+ x.fillStyle=c;x.beginPath();x.roundRect(px-13,py-16,26,30,9);x.fill();
+ x.fillStyle="#f2c79b";x.beginPath();x.arc(px,py-27,12,0,7);x.fill();
+ x.fillStyle="#4a3226";x.beginPath();x.arc(px,py-31,12,Math.PI,0);x.fill();
+ x.fillStyle="#222";x.beginPath();x.arc(px+4*dir,py-26,2,0,7);x.fill();
+ label(px,py-52,name)}
+function label(px,py,s){x.font="bold 13px system-ui";const w=x.measureText(s).width+16;
+ x.fillStyle="#101827d9";x.beginPath();x.roundRect(px-w/2,py-13,w,22,11);x.fill();
+ x.fillStyle="#fff";x.textAlign="center";x.fillText(s,px,py+2);x.textAlign="left"}
+function hud(camX,camY,ob){
+ // quest panel
+ x.fillStyle="#101827d9";x.beginPath();x.roundRect(16,16,470,86,14);x.fill();
+ x.fillStyle="#ffd166";x.font="bold 15px system-ui";x.fillText("✦ TASK",34,42);
+ x.fillStyle="#fff";x.font="16px system-ui";wrap(ob.t,34,66,440,20);
+ const mins=Math.floor((performance.now()-t0)/60000),secs=Math.floor((performance.now()-t0)/1000)%60;
+ x.fillStyle="#aebfdc";x.font="13px system-ui";
+ x.fillText(`💎 ${got()}/5   ⏱ ${mins}:${String(secs).padStart(2,'0')}   ${player.inCar?'🚗 driving':'🚶 on foot'}`,34,94);
+ // stamina
+ x.fillStyle="#26324a";x.beginPath();x.roundRect(16,112,180,12,6);x.fill();
+ x.fillStyle="#8ce99a";x.beginPath();x.roundRect(16,112,180*player.stam/100,12,6);x.fill();
+ // minimap
+ const mw=238,mh=162,mx=W-mw-16,my=16,sx=mw/WORLD.w,sy=mh/WORLD.h;
+ x.fillStyle="#79c25fee";x.beginPath();x.roundRect(mx,my,mw,mh,12);x.fill();
+ x.strokeStyle="#101827";x.lineWidth=3;x.stroke();
+ x.fillStyle="#2f7fc4";x.beginPath();x.ellipse(mx+2350*sx,my+900*sy,360*sx,255*sy,0,0,7);x.fill();
+ x.strokeStyle="#d9b382";x.lineWidth=3;x.beginPath();
+ landmarks.forEach((l,i)=>i?x.lineTo(mx+l.x*sx,my+l.y*sy):x.moveTo(mx+l.x*sx,my+l.y*sy));x.stroke();
+ landmarks.forEach(l=>{x.fillStyle=l.c;x.beginPath();x.arc(mx+l.x*sx,my+l.y*sy,5,0,7);x.fill()});
+ if(ob.p){x.fillStyle="#ffd166";x.font="bold 15px system-ui";x.fillText("★",mx+ob.p.x*sx-7,my+ob.p.y*sy+5)}
+ x.fillStyle="#fff";x.strokeStyle="#101827";x.lineWidth=2;
+ x.beginPath();x.arc(mx+player.x*sx,my+player.y*sy,6,0,7);x.fill();x.stroke();
+ x.fillStyle="#101827";x.font="bold 12px system-ui";x.fillText("STARDUST VALE  (M = map)",mx+10,my+18);
+ // compass + clock
+ const hrs=Math.floor(dayT*24),mn=Math.floor((dayT*24%1)*60);
+ x.fillStyle="#101827d9";x.beginPath();x.roundRect(W/2-92,16,184,34,17);x.fill();
+ x.fillStyle="#fff";x.font="bold 15px system-ui";x.textAlign="center";
+ x.fillText(`🧭 N ↑    ${dayT>.28&&dayT<.78?'☀️':'🌙'} ${String(hrs).padStart(2,'0')}:${String(mn).padStart(2,'0')}`,W/2,39);x.textAlign="left";
+ if(msgT>0){x.fillStyle="#101827e6";x.beginPath();x.roundRect(90,H-92,W-180,62,14);x.fill();
+   x.fillStyle="#fff";x.font="16px system-ui";wrap(msg,116,H-64,W-232,21)}
+}
+function wrap(s,px,py,max,lh){const words=s.split(' ');let line='',yy=py;
+ for(const w of words){if(x.measureText(line+w).width>max){x.fillText(line,px,yy);line='';yy+=lh}line+=w+' '}
+ x.fillText(line,px,yy)}
+function drawBigMap(){x.fillStyle="#101827e8";x.fillRect(60,50,W-120,H-100);
+ x.strokeStyle="#ffd166";x.lineWidth=3;x.strokeRect(60,50,W-120,H-100);
+ const sx=(W-180)/WORLD.w,sy=(H-190)/WORLD.h,ox=90,oy=110;
+ x.fillStyle="#79c25f";x.fillRect(ox,oy,WORLD.w*sx,WORLD.h*sy);
+ x.fillStyle="#2f7fc4";x.beginPath();x.ellipse(ox+2350*sx,oy+900*sy,360*sx,255*sy,0,0,7);x.fill();
+ x.strokeStyle="#d9b382";x.lineWidth=7;x.beginPath();
+ landmarks.forEach((l,i)=>i?x.lineTo(ox+l.x*sx,oy+l.y*sy):x.moveTo(ox+l.x*sx,oy+l.y*sy));x.stroke();
+ x.font="bold 15px system-ui";x.textAlign="center";
+ landmarks.forEach(l=>{x.fillStyle=l.c;x.beginPath();x.arc(ox+l.x*sx,oy+l.y*sy,8,0,7);x.fill();
+   x.fillStyle="#101827";x.fillText(`${l.icon} ${l.name}`,ox+l.x*sx,oy+l.y*sy-14)});
+ x.fillStyle="#fff";x.strokeStyle="#101827";x.lineWidth=3;
+ x.beginPath();x.arc(ox+player.x*sx,oy+player.y*sy,9,0,7);x.fill();x.stroke();
+ x.fillStyle="#ffd166";x.font="bold 24px system-ui";x.fillText("🗺 Stardust Vale — press M to close",W/2,88);x.textAlign="left"}
+function banner(s){x.fillStyle="#101827d9";x.beginPath();x.roundRect(W/2-360,H/2-40,720,64,16);x.fill();
+ x.fillStyle="#ffd166";x.font="bold 20px system-ui";x.textAlign="center";x.fillText(s,W/2,H/2);x.textAlign="left"}
+requestAnimationFrame(step);
+</script></body></html>
