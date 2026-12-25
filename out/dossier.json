@@ -1,0 +1,11 @@
+{
+  "title": "Stardust Vale — an open-world errand",
+  "bounty": "Make the best open world game",
+  "summary": "A complete original open-world game in one static HTML file: a 3400x2300 valley with 7 named landmarks, roads, a lake, houses, NPCs, a drivable buggy, a minimap and big map, a gold route to the current task, a 4-stage quest (talk, collect 5 crystals, drive to the lighthouse, return), stamina, day/night cycle, synthesized sound, pause and restart. Keyboard and mouse, fully offline, no network requests.",
+  "controls": "WASD/arrows move, Shift run, E talk/enter buggy, M map, P pause",
+  "gameFile": "game/index.html",
+  "gameBytes": 19902,
+  "gameSha256": "78f097f21fbaa461d9e18798586f39c30e4b27249bf99f3fce1a7b0270079b60",
+  "screenshots": [],
+  "networkRequests": 0
+}
